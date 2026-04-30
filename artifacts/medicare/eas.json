@@ -15,12 +15,8 @@
   },
   "submit": {
     "production": {
-      "android": {
-        "serviceAccount": "keyfile.json"
-      },
-      "ios": {
-        "appleId": "your-apple-id@example.com"
-      }
+      "android": {},
+      "ios": {}
     }
   }
 }
