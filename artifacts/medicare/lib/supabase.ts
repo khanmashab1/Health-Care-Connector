@@ -86,6 +86,67 @@ export interface Appointment {
   } | null;
 }
 
+export async function attachDoctorsToAppointments<
+  T extends { doctor_user_id: string; doctor?: any },
+>(appts: T[]): Promise<T[]> {
+  if (appts.length === 0) return appts;
+  const ids = Array.from(new Set(appts.map((a) => a.doctor_user_id)));
+  const [profilesRes, doctorsRes] = await Promise.all([
+    supabase.from("profiles").select("id, name").in("id", ids),
+    supabase
+      .from("doctors")
+      .select("user_id, specialty, rating, fee, city, province")
+      .in("user_id", ids),
+  ]);
+  const nameById = new Map<string, string | null>();
+  for (const p of (profilesRes.data ?? []) as Array<{
+    id: string;
+    name: string | null;
+  }>) {
+    nameById.set(p.id, p.name);
+  }
+  const docById = new Map<
+    string,
+    {
+      specialty: string | null;
+      rating: number | null;
+      fee: number | null;
+      city: string | null;
+      province: string | null;
+    }
+  >();
+  for (const d of (doctorsRes.data ?? []) as Array<{
+    user_id: string;
+    specialty: string | null;
+    rating: number | null;
+    fee: number | null;
+    city: string | null;
+    province: string | null;
+  }>) {
+    docById.set(d.user_id, {
+      specialty: d.specialty,
+      rating: d.rating,
+      fee: d.fee,
+      city: d.city,
+      province: d.province,
+    });
+  }
+  return appts.map((a) => {
+    const d = docById.get(a.doctor_user_id);
+    return {
+      ...a,
+      doctor: {
+        name: nameById.get(a.doctor_user_id) ?? null,
+        specialty: d?.specialty ?? null,
+        rating: d?.rating ?? null,
+        fee: d?.fee ?? null,
+        city: d?.city ?? null,
+        province: d?.province ?? null,
+      },
+    };
+  });
+}
+
 export interface Review {
   id: string;
   patient_user_id: string;

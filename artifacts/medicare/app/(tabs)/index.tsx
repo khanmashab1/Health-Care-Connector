@@ -22,7 +22,11 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { useColors } from "@/hooks/useColors";
 import { formatDate, formatShortDate, getGreeting } from "@/lib/format";
-import { supabase, type Appointment } from "@/lib/supabase";
+import {
+  attachDoctorsToAppointments,
+  supabase,
+  type Appointment,
+} from "@/lib/supabase";
 
 export default function DashboardScreen() {
   const colors = useColors();
@@ -42,13 +46,14 @@ export default function DashboardScreen() {
     try {
       const { data, error } = await supabase
         .from("appointments")
-        .select(
-          "*, doctor:doctor_user_id(name, specialty, rating, fee, city)",
-        )
+        .select("*")
         .eq("patient_user_id", user.id)
         .order("appointment_date", { ascending: false });
       if (error) throw error;
-      setAppointments((data ?? []) as Appointment[]);
+      const enriched = await attachDoctorsToAppointments(
+        (data ?? []) as Appointment[],
+      );
+      setAppointments(enriched);
     } catch (e: any) {
       setError(e?.message ?? "Failed to load dashboard");
     } finally {

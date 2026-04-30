@@ -22,7 +22,12 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { useColors } from "@/hooks/useColors";
 import { formatShortDate } from "@/lib/format";
-import { supabase, type Appointment, type Review } from "@/lib/supabase";
+import {
+  attachDoctorsToAppointments,
+  supabase,
+  type Appointment,
+  type Review,
+} from "@/lib/supabase";
 
 type Pending = Appointment;
 
@@ -57,7 +62,7 @@ export default function ReviewsScreen() {
           .order("created_at", { ascending: false }),
         supabase
           .from("appointments")
-          .select("*, doctor:doctor_user_id(name, specialty)")
+          .select("*")
           .eq("patient_user_id", user.id)
           .eq("status", "Completed"),
         supabase
@@ -68,7 +73,8 @@ export default function ReviewsScreen() {
       ]);
 
       const mine = (mineRes.data ?? []) as Review[];
-      const completed = (completedRes.data ?? []) as Pending[];
+      const completedRaw = (completedRes.data ?? []) as Pending[];
+      const completed = await attachDoctorsToAppointments(completedRaw);
       const approved = (approvedRes.data ?? []) as Review[];
 
       setMyReviews(mine);

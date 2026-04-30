@@ -20,6 +20,7 @@ import { useToast } from "@/contexts/ToastContext";
 import { useColors } from "@/hooks/useColors";
 import { formatDate } from "@/lib/format";
 import {
+  attachDoctorsToAppointments,
   supabase,
   type Appointment,
   type AppointmentStatus,
@@ -53,13 +54,14 @@ export default function AppointmentsScreen() {
     try {
       const { data, error } = await supabase
         .from("appointments")
-        .select(
-          "*, doctor:doctor_user_id(name, specialty, rating, fee, city, province)",
-        )
+        .select("*")
         .eq("patient_user_id", user.id)
         .order("appointment_date", { ascending: false });
       if (error) throw error;
-      setAppointments((data ?? []) as Appointment[]);
+      const enriched = await attachDoctorsToAppointments(
+        (data ?? []) as Appointment[],
+      );
+      setAppointments(enriched);
     } catch (e: any) {
       setError(e?.message ?? "Failed to load appointments");
     } finally {
