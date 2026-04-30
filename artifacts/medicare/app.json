@@ -33,6 +33,18 @@
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
+    },
+    "owner": "mashabj12",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": ""
+    },
+    "extra": {
+      "eas": {
+        "projectId": "cd501ed1-9516-4c48-9298-17cdd0ebd099"
+      }
     }
   }
 }
