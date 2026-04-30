@@ -20,12 +20,19 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/contexts/ToastContext";
 import { useColors } from "@/hooks/useColors";
 import { formatShortDate, getNext14Days } from "@/lib/format";
+import { CITIES_BY_PROVINCE, PROVINCES } from "@/lib/locations";
 import { DEFAULT_SPECIALTIES, SPECIALTY_ICONS } from "@/lib/specialties";
 import { supabase, type Doctor } from "@/lib/supabase";
 
-type Step = 0 | 1 | 2 | 3;
+type Step = 0 | 1 | 2 | 3 | 4;
 
-const STEP_LABELS = ["Specialty", "Doctor", "Date & Token", "Confirm"];
+const STEP_LABELS = [
+  "Location",
+  "Specialty",
+  "Doctor",
+  "Date & Token",
+  "Confirm",
+];
 
 export default function BookScreen() {
   const colors = useColors();
@@ -35,6 +42,10 @@ export default function BookScreen() {
   const toast = useToast();
 
   const [step, setStep] = useState<Step>(0);
+
+  // Step 0: Location
+  const [selectedProvince, setSelectedProvince] = useState<string | null>(null);
+  const [selectedCity, setSelectedCity] = useState<string | null>(null);
 
   // Step 1
   const [specialtyCounts, setSpecialtyCounts] = useState<Record<string, number>>({});
@@ -68,6 +79,8 @@ export default function BookScreen() {
 
   const reset = useCallback(() => {
     setStep(0);
+    setSelectedProvince(null);
+    setSelectedCity(null);
     setSelectedSpecialty(null);
     setSelectedDoctor(null);
     setSelectedDate(dates[0]?.iso ?? "");
@@ -90,12 +103,16 @@ export default function BookScreen() {
     }, [profile, user]),
   );
 
-  // Load specialties
+  // Load specialty counts for selected location
   useEffect(() => {
+    if (!selectedCity) return;
     let mounted = true;
     (async () => {
       setLoadingSpecs(true);
-      const { data, error } = await supabase.from("doctors").select("specialty");
+      const { data, error } = await supabase
+        .from("doctors")
+        .select("specialty")
+        .eq("city", selectedCity);
       if (!mounted) return;
       const counts: Record<string, number> = {};
       for (const sp of DEFAULT_SPECIALTIES) counts[sp] = 0;
@@ -112,30 +129,49 @@ export default function BookScreen() {
     return () => {
       mounted = false;
     };
-  }, []);
+  }, [selectedCity]);
 
   // Load doctors when specialty selected
   useEffect(() => {
-    if (!selectedSpecialty) return;
+    if (!selectedSpecialty || !selectedCity) return;
     let mounted = true;
     (async () => {
       setLoadingDoctors(true);
-      const { data, error } = await supabase
+      const { data: docRows, error } = await supabase
         .from("doctors")
-        .select("*, profile:user_id(name, city, province)")
-        .eq("specialty", selectedSpecialty);
+        .select("*")
+        .eq("specialty", selectedSpecialty)
+        .eq("city", selectedCity);
       if (!mounted) return;
-      if (!error && data) {
-        setDoctors(data as Doctor[]);
-      } else {
+      if (error || !docRows || docRows.length === 0) {
         setDoctors([]);
+        setLoadingDoctors(false);
+        return;
       }
+      const ids = (docRows as Doctor[]).map((d) => d.user_id);
+      const { data: profs } = await supabase
+        .from("profiles")
+        .select("id, name")
+        .in("id", ids);
+      const nameById = new Map<string, string | null>();
+      for (const p of (profs ?? []) as Array<{ id: string; name: string | null }>) {
+        nameById.set(p.id, p.name);
+      }
+      const enriched = (docRows as Doctor[]).map((d) => ({
+        ...d,
+        profile: {
+          name: nameById.get(d.user_id) ?? null,
+          city: d.city,
+          province: d.province,
+        },
+      }));
+      setDoctors(enriched);
       setLoadingDoctors(false);
     })();
     return () => {
       mounted = false;
     };
-  }, [selectedSpecialty]);
+  }, [selectedSpecialty, selectedCity]);
 
   // Load tokens when doctor + date selected
   useEffect(() => {
@@ -207,10 +243,11 @@ export default function BookScreen() {
   const bottomPad = Platform.OS === "web" ? 100 : insets.bottom + 80;
 
   const canNext =
-    (step === 0 && !!selectedSpecialty) ||
-    (step === 1 && !!selectedDoctor) ||
-    (step === 2 && !!selectedToken) ||
-    step === 3;
+    (step === 0 && !!selectedProvince && !!selectedCity) ||
+    (step === 1 && !!selectedSpecialty) ||
+    (step === 2 && !!selectedDoctor) ||
+    (step === 3 && !!selectedToken) ||
+    step === 4;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -255,20 +292,31 @@ export default function BookScreen() {
         showsVerticalScrollIndicator={false}
       >
         {step === 0 ? (
+          <Step0Location
+            province={selectedProvince}
+            city={selectedCity}
+            onProvince={(p) => {
+              setSelectedProvince(p);
+              setSelectedCity(null);
+            }}
+            onCity={setSelectedCity}
+          />
+        ) : step === 1 ? (
           <Step1
             loading={loadingSpecs}
             counts={specialtyCounts}
             selected={selectedSpecialty}
             onSelect={setSelectedSpecialty}
+            location={`${selectedCity}, ${selectedProvince}`}
           />
-        ) : step === 1 ? (
+        ) : step === 2 ? (
           <Step2
             loading={loadingDoctors}
             doctors={doctors}
             selected={selectedDoctor}
             onSelect={setSelectedDoctor}
           />
-        ) : step === 2 ? (
+        ) : step === 3 ? (
           <Step3
             dates={dates}
             selectedDate={selectedDate}
@@ -324,13 +372,13 @@ export default function BookScreen() {
               onPress={() => setStep(((step - 1) as Step) ?? 0)}
             />
           ) : null}
-          {step < 3 ? (
+          {step < 4 ? (
             <AppButton
               label="Continue"
               fullWidth={false}
               style={{ flex: 1 }}
               disabled={!canNext}
-              onPress={() => setStep(((step + 1) as Step) ?? 3)}
+              onPress={() => setStep(((step + 1) as Step) ?? 4)}
               icon={
                 <Ionicons name="arrow-forward" size={16} color="#fff" />
               }
@@ -351,16 +399,125 @@ export default function BookScreen() {
   );
 }
 
+function Step0Location({
+  province,
+  city,
+  onProvince,
+  onCity,
+}: {
+  province: string | null;
+  city: string | null;
+  onProvince: (p: string) => void;
+  onCity: (c: string) => void;
+}) {
+  const colors = useColors();
+  const cities = province ? CITIES_BY_PROVINCE[province] ?? [] : [];
+  return (
+    <View>
+      <Text style={[styles.stepTitle, { color: colors.foreground }]}>
+        Where do you need care?
+      </Text>
+      <Text style={[styles.stepSub, { color: colors.mutedForeground }]}>
+        We'll show doctors near you.
+      </Text>
+
+      <View style={styles.locSectionHeader}>
+        <Ionicons name="location" size={16} color={colors.primary} />
+        <Text style={[styles.locSectionTitle, { color: colors.foreground }]}>
+          Select Province
+        </Text>
+      </View>
+      <View style={styles.locGrid}>
+        {PROVINCES.map((p) => {
+          const isSel = province === p;
+          return (
+            <Pressable
+              key={p}
+              onPress={() => onProvince(p)}
+              style={({ pressed }) => [
+                styles.locPill,
+                {
+                  backgroundColor: isSel ? colors.primaryLight : colors.card,
+                  borderColor: isSel ? colors.primary : colors.border,
+                  transform: [{ scale: pressed ? 0.98 : 1 }],
+                },
+              ]}
+            >
+              <Text
+                style={{
+                  color: isSel ? colors.primaryDark : colors.foreground,
+                  fontFamily: isSel ? "Inter_600SemiBold" : "Inter_500Medium",
+                  fontSize: 13,
+                }}
+                numberOfLines={1}
+              >
+                {p}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+
+      {province ? (
+        <>
+          <View style={styles.locSectionHeader}>
+            <Ionicons name="location" size={16} color={colors.primary} />
+            <Text style={[styles.locSectionTitle, { color: colors.foreground }]}>
+              Select City
+            </Text>
+          </View>
+          <View style={styles.locGrid}>
+            {cities.map((c) => {
+              const isSel = city === c;
+              return (
+                <Pressable
+                  key={c}
+                  onPress={() => onCity(c)}
+                  style={({ pressed }) => [
+                    styles.locPill,
+                    {
+                      backgroundColor: isSel
+                        ? colors.primaryLight
+                        : colors.card,
+                      borderColor: isSel ? colors.primary : colors.border,
+                      transform: [{ scale: pressed ? 0.98 : 1 }],
+                    },
+                  ]}
+                >
+                  <Text
+                    style={{
+                      color: isSel ? colors.primaryDark : colors.foreground,
+                      fontFamily: isSel
+                        ? "Inter_600SemiBold"
+                        : "Inter_500Medium",
+                      fontSize: 13,
+                    }}
+                    numberOfLines={1}
+                  >
+                    {c}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
 function Step1({
   loading,
   counts,
   selected,
   onSelect,
+  location,
 }: {
   loading: boolean;
   counts: Record<string, number>;
   selected: string | null;
   onSelect: (s: string) => void;
+  location: string;
 }) {
   const colors = useColors();
   return (
@@ -369,7 +526,7 @@ function Step1({
         What kind of doctor do you need?
       </Text>
       <Text style={[styles.stepSub, { color: colors.mutedForeground }]}>
-        Choose a specialty to see available doctors.
+        Showing specialties available in {location}.
       </Text>
 
       {loading ? (
@@ -1007,6 +1164,28 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_400Regular",
     marginTop: 4,
     marginBottom: 14,
+  },
+  locSectionHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginTop: 18,
+    marginBottom: 10,
+  },
+  locSectionTitle: {
+    fontSize: 14,
+    fontFamily: "Inter_600SemiBold",
+  },
+  locGrid: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  locPill: {
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: 999,
+    borderWidth: 1.5,
   },
   specGrid: {
     flexDirection: "row",
